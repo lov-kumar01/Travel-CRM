@@ -131,6 +131,8 @@ const bookingSchema = new Schema({
   markup: { type: Number, min: 0, default: 0 },
   status: { type: String, enum: ["Pending Verification", "Payment Pending", "Ticketed", "Cancelled", "Refund Pending", "Refunded", "Reissued"], default: "Pending Verification" },
   paymentStatus: { type: String, enum: ["Unpaid", "Checkout Created", "Paid", "Failed", "Refunded"], default: "Unpaid" },
+  chargebackStatus: { type: String, enum: ["None", "Open", "Won", "Lost"], default: "None" },
+  stripeDisputeId: { type: String, default: "" },
   paymentMethod: { type: String, enum: ["Credit card", "Debit card", "Bank transfer", ""], default: "" },
   cardholderName: { type: String, default: "", maxlength: 120 },
   cardLastFour: { type: String, default: "", match: /^[0-9]{0,4}$/ },

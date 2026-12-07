@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Routes, Route, useNavigate, Navigate, useLocation } from "react-router-dom";
-import { Plane, LayoutDashboard, Users, UserRoundSearch, MapPinned, FileText, CheckSquare, Building2, Sparkles, LogOut, Plus, Search, Bell, ArrowUpRight, TrendingUp, CalendarDays, Menu, X, Send, ChevronRight, ChevronDown, CircleDollarSign, Ticket, UserRound, CreditCard, Pencil, UserRoundPlus, Save } from "lucide-react";
+import { Plane, LayoutDashboard, Users, UserRoundSearch, MapPinned, FileText, CheckSquare, Building2, Sparkles, LogOut, Plus, Search, Bell, ArrowUpRight, TrendingUp, CalendarDays, Menu, X, Send, ChevronRight, ChevronDown, Ticket, UserRound, CreditCard, Pencil, UserRoundPlus, Save } from "lucide-react";
 import { api, getToken } from "./api";
 import FlightSearch from "./FlightSearch";
 
@@ -224,7 +224,7 @@ function App() {
         </div>
       </header>
       <div className="page-wrap"><Routes>
-        <Route path="/" element={<Dashboard onNavigate={navigate}/>} />
+        <Route path="/" element={user?.role === "admin" ? <AdminOverview onNavigate={navigate} user={user}/> : <Dashboard onNavigate={navigate}/>} />
         <Route path="/leads" element={<ResourcePage kind="leads" title="Leads" subtitle="Capture demand, qualify travelers, and keep every opportunity moving." />} />
         <Route path="/customers" element={<ResourcePage kind="customers" title="Customers" subtitle="A shared home for traveler profiles, preferences, and trip history." />} />
         <Route path="/trips" element={<ResourcePage kind="trips" title="Trips & itineraries" subtitle="Plan memorable journeys and keep trip details connected." />} />
@@ -296,6 +296,95 @@ function Auth({ onAuth }: { onAuth: (token: string, user: AnyRecord) => void }) 
   </div>;
 }
 
+function AdminOverview({ onNavigate, user }: { onNavigate: (path:string)=>void; user:AnyRecord }) {
+  const [data,setData] = useState<AnyRecord|null>(null);
+  const [error,setError] = useState("");
+  useEffect(()=>{
+    let active=true;
+    const load=()=>api<AnyRecord>("/admin/overview")
+      .then(result=>{if(active){setData(result);setError("");}})
+      .catch(reason=>{if(active)setError(reason instanceof Error?reason.message:"Could not load the agency report.");});
+    load();
+    const interval=window.setInterval(load,60000);
+    window.addEventListener("focus",load);
+    return()=>{active=false;window.clearInterval(interval);window.removeEventListener("focus",load);};
+  },[]);
+  const summary=data?.summary;
+  const agents:AnyRecord[]=data?.agents||[];
+  const bookings:AnyRecord[]=(data?.bookings||[]).slice(0,10);
+  const bookingTotal=Number(summary?.bookings||0);
+  const totalTasks=Number(summary?.totalTasks||0);
+  const formatBookingAmount=(booking:AnyRecord)=>new Intl.NumberFormat("en-IN",{style:"currency",currency:booking.currency||"INR",maximumFractionDigits:0}).format(Number(booking.baseFare||0)+Number(booking.airlineFees||0)+Number(booking.markup||0));
+  return <div className="page-content admin-overview">
+    <div className="welcome-row">
+      <div><div className="eyebrow dark-eyebrow"><span className="live-dot"/>AGENCY CONTROL TOWER</div><h1>Welcome, {user?.name||"Admin"}</h1><p className="page-subtitle">A live view of bookings, customer follow-ups, chargebacks, and team activity.</p></div>
+      <button className="primary-button" onClick={()=>onNavigate("/admin")}><Users size={16}/> Open all CRM records</button>
+    </div>
+    {error&&<div className="error-box" role="alert">{error}</div>}
+    <section className="admin-ring-grid" aria-label="Agency activity">
+      <AdminRing label="New bookings today" value={summary?Number(summary.newBookings):null} progress={bookingTotal?Number(summary?.newBookings||0)/bookingTotal*100:0} detail="Share of all agent bookings" tone="blue"/>
+      <AdminRing label="Pending bookings" value={summary?Number(summary.pendingBookings):null} progress={bookingTotal?Number(summary?.pendingBookings||0)/bookingTotal*100:0} detail="Awaiting payment or verification" tone="amber"/>
+      <AdminRing label="Customer follow-ups" value={summary?Number(summary.openFollowUps):null} progress={totalTasks?Number(summary?.openFollowUps||0)/totalTasks*100:0} detail={`${Number(summary?.overdueFollowUps||0)} overdue · open CRM tasks`} tone="mint"/>
+      <AdminRing label="Cancelled bookings" value={summary?Number(summary.cancelledBookings):null} progress={bookingTotal?Number(summary?.cancelledBookings||0)/bookingTotal*100:0} detail="Cancelled tickets · separate from chargebacks" tone="red"/>
+      <AdminRing label="Chargebacks" value={summary?Number(summary.chargebacks):null} progress={bookingTotal?Number(summary?.chargebacks||0)/bookingTotal*100:0} detail={`${Number(summary?.openChargebacks||0)} open · Stripe disputes only`} tone="rose"/>
+    </section>
+    <section className="admin-report-strip" aria-label="Agency totals">
+      <div><span>Agents</span><b>{summary?summary.agents:"—"}</b></div>
+      <div><span>Total bookings</span><b>{summary?summary.bookings:"—"}</b></div>
+      <div><span>Ticketed</span><b>{summary?summary.ticketed:"—"}</b></div>
+      <div><span>Cancelled</span><b>{summary?summary.cancelledBookings:"—"}</b></div>
+      <div><span>Chargebacks</span><b>{summary?summary.chargebacks:"—"}</b><small>{summary?.openChargebacks??"—"} open</small></div>
+      <div><span>Overdue follow-ups</span><b>{summary?summary.overdueFollowUps:"—"}</b></div>
+    </section>
+    <section className="panel admin-agent-panel">
+      <div className="panel-heading"><div><h3>Agent performance</h3><p>Booking totals and chargebacks by agent. Open an agent's complete booking records from here.</p></div><button className="text-button" onClick={()=>onNavigate("/admin")}>Manage team records <ArrowUpRight size={14}/></button></div>
+      {data&&!agents.length&&<div className="empty admin-empty">No agent accounts are registered yet.</div>}
+      <div className="admin-agent-grid">{agents.map(agent=><article className="admin-agent-card" key={agent._id}>
+        <div className="admin-agent-heading"><div className="admin-agent-avatar">{String(agent.name||"A").slice(0,1).toUpperCase()}</div><div><h4>{agent.name}</h4><span>{agent.email}</span></div><button className="text-button" onClick={()=>onNavigate(`/admin?agentId=${encodeURIComponent(agent._id)}`)}>View bookings <ArrowUpRight size={13}/></button></div>
+        <div className="admin-agent-metrics">
+          <div><b>{agent.bookings??0}</b><span>Bookings</span></div>
+          <div><b>{agent.newBookings??0}</b><span>New today</span></div>
+          <div><b>{agent.pendingBookings??0}</b><span>Pending</span></div>
+          <div><b>{agent.cancelledBookings??0}</b><span>Cancelled</span></div>
+          <div className={Number(agent.chargebacks)>0?"has-chargebacks":""}><b>{agent.chargebacks??0}</b><span>Chargebacks</span></div>
+          <div><b>{agent.openFollowUps??0}</b><span>Follow-ups</span></div>
+          <div><b>{agent.ticketed??0}</b><span>Ticketed</span></div>
+        </div>
+        {Number(agent.openChargebacks)>0&&<div className="agent-dispute-alert">{agent.openChargebacks} chargeback{Number(agent.openChargebacks)===1?"":"s"} need attention</div>}
+      </article>)}</div>
+      <p className="admin-chargeback-note">Chargeback counts come from Stripe dispute webhooks; refunds are not counted as chargebacks.</p>
+    </section>
+    <section className="panel admin-copilot-panel">
+      <div className="admin-copilot-heading"><div className="ai-symbol"><Sparkles size={19}/></div><div><h3>Copilot &amp; CRM workflow guide</h3><p>Use the tools already available in your CRM to move from inquiry to trip follow-up.</p></div><button className="primary-button" onClick={()=>onNavigate("/assistant")}><Sparkles size={15}/> Open Copilot</button></div>
+      <div className="admin-copilot-steps">
+        <button onClick={()=>onNavigate("/assistant")}><span>01</span><b>Qualify an inquiry</b><small>Get a lead score, key signals, and a suggested next action.</small></button>
+        <button onClick={()=>onNavigate("/leads")}><span>02</span><b>Keep the pipeline moving</b><small>Review lead stages and decide who needs a follow-up.</small></button>
+        <button onClick={()=>onNavigate("/tasks")}><span>03</span><b>Track customer follow-ups</b><small>Assign due dates and monitor open or overdue CRM tasks.</small></button>
+        <button onClick={()=>onNavigate("/flight-search")}><span>04</span><b>Research a flight route</b><small>Use public web research and confirm details with the provider.</small></button>
+      </div>
+      <p className="admin-copilot-note">Copilot can answer CRM questions, prepare a metric-based report, and research destinations with citations. It does not automatically contact customers or change CRM records.</p>
+    </section>
+    <section className="panel admin-recent-panel">
+      <div className="panel-heading"><div><h3>Latest agent bookings</h3><p>{summary?summary.bookings:"—"} total bookings across the team</p></div><button className="text-button" onClick={()=>onNavigate("/admin")}>View all bookings <ArrowUpRight size={14}/></button></div>
+      {data&&!bookings.length?<div className="empty admin-empty">No agent bookings to report yet.</div>:<div className="table-wrap admin-overview-table-wrap"><table className="admin-overview-table"><thead><tr><th>Agent</th><th>Booking</th><th>Traveler / route</th><th>Status</th><th>Chargeback</th><th>Fare</th></tr></thead><tbody>{bookings.map(booking=><tr key={booking._id}>
+        <td>{booking.agent}</td><td><b>{booking.bookingReference}</b><small>{dateTime(booking.createdAt)}</small></td>
+        <td>{booking.customerName}<small>{booking.origin||"—"} → {booking.destination||"—"}</small></td>
+        <td><Status value={booking.status||"Pending Verification"}/></td><td><span className={`chargeback-status chargeback-${String(booking.chargebackStatus||"None").toLowerCase()}`}>{booking.chargebackStatus||"None"}</span></td><td>{formatBookingAmount(booking)}</td>
+      </tr>)}</tbody></table></div>}
+    </section>
+  </div>;
+}
+
+function AdminRing({label,value,progress,detail,tone}:{label:string;value:number|null;progress:number;detail:string;tone:string}) {
+  const safeProgress=Math.min(100,Math.max(0,Number.isFinite(progress)?progress:0));
+  const displayValue=value===null?"—":new Intl.NumberFormat("en-IN").format(value);
+  return <article className={`admin-ring-card ${tone}`}>
+    <div className="admin-ring" style={{"--ring-progress":`${safeProgress}%`} as React.CSSProperties} role="img" aria-label={`${label}: ${displayValue}. ${Math.round(safeProgress)} percent. ${detail}`}>
+      <div><b>{displayValue}</b><span>{label}</span></div>
+    </div><small>{detail}</small>
+  </article>;
+}
+
 function Dashboard({ onNavigate }: { onNavigate: (path:string)=>void }) {
   const [data,setData] = useState<AnyRecord|null>(null); const [error,setError] = useState("");
   useEffect(()=>{
@@ -307,31 +396,28 @@ function Dashboard({ onNavigate }: { onNavigate: (path:string)=>void }) {
     window.addEventListener("focus",refresh);
     return()=>{active=false;window.clearInterval(interval);window.removeEventListener("focus",refresh);};
   },[]);
-  const pipeline = data?.pipeline || [];
-  const max = Math.max(1,...pipeline.map((x:any)=>x.count));
+  const bookingTotal=Number(data?.bookings||0);
+  const taskTotal=Number(data?.totalTasks||0);
   return <div className="page-content">
     <div className="welcome-row"><div><div className="eyebrow dark-eyebrow"><span className="live-dot"/> YOUR BUSINESS AT A GLANCE</div><h1>Good day, traveler-maker <span>✦</span></h1><p className="page-subtitle">Here's what's moving across your travel business today.</p></div><button className="primary-button" onClick={()=>onNavigate("/bookings?new=1")}><Plus size={17}/> New flight booking</button></div>
     {error && <div className="error-box">{error}. Check that the API and MongoDB are running.</div>}
-    <div className="stat-grid">
-      <Stat icon={UserRoundSearch} label="Active leads" value={data ? Number(data.leads ?? 0) : null} note="Across your pipeline" tone="violet"/>
-      <Stat icon={Users} label="Traveler profiles" value={data ? Number(data.customers ?? 0) : null} note="Relationships in one place" tone="blue"/>
-      <Stat icon={MapPinned} label="Trips in planning" value={data ? Number(data.trips ?? 0) : null} note="Travel experiences" tone="mint"/>
-      <Stat icon={CircleDollarSign} label="Quote pipeline" value={data ? Number(data.quoteValue ?? 0) : null} format="currency" note={<><AnimatedNumber value={data ? Number(data.openTasks ?? 0) : null}/> open follow-ups</>} tone="amber"/>
-    </div>
-    <div className="dashboard-grid">
-      <section className="panel pipeline-panel"><div className="panel-heading"><div><h3>Lead pipeline</h3><p>See where every opportunity stands.</p></div><button className="text-button" onClick={()=>onNavigate("/leads")}>View all <ArrowUpRight size={14}/></button></div><div className="pipeline-bars">{["New","Contacted","Qualified","Itinerary Sent","Quote Sent","Negotiation","Booked","Lost"].map((status)=>{const found=pipeline.find((x:any)=>x.status===status); const count=Number(found?.count ?? 0); return <div className="pipeline-row" key={status}><span>{status}</span><div className="bar-track"><div className={`bar-fill ${status==="Booked"?"bar-green":status==="Lost"?"bar-gray":""}`} style={{width:`${Math.max(count?7:0,(count/max)*100)}%`}}/></div><b><AnimatedNumber value={data ? count : null}/></b></div>})}</div><div className="pipeline-footer"><TrendingUp size={16}/><span>Keep momentum: follow up on every quote within 48 hours.</span></div></section>
-      <section className="panel ai-panel"><div className="ai-panel-top"><div className="ai-symbol"><Sparkles size={19}/></div><span className="ai-pill">AI COPILOT</span></div><h3>Your next best actions</h3><p>Small, timely actions can make a big difference to conversion.</p><div className="recommendation"><div className="rec-number">01</div><div><b>Reconnect with warm leads</b><span>Review quote-stage leads and ask what would help them decide.</span></div></div><div className="recommendation"><div className="rec-number">02</div><div><b>Keep trip details current</b><span>Confirm traveler counts, dates, and supplier availability.</span></div></div><button className="ai-cta" onClick={()=>onNavigate("/assistant")}>Open AI Sales Copilot <ArrowUpRight size={15}/></button></section>
-      <section className="panel recent-bookings-panel"><div className="panel-heading"><div><h3>Flight bookings</h3><p><AnimatedNumber value={data ? data.recentBookings?.length ?? 0 : null}/> saved bookings · Select a card to view or edit all details.</p></div><button className="text-button" onClick={()=>onNavigate("/bookings")}>Manage bookings <ArrowUpRight size={14}/></button></div>{data?.recentBookings?.length ? <div className="overview-booking-grid">{data.recentBookings.map((booking:AnyRecord)=><article className="overview-booking-card" key={booking._id} role="button" tabIndex={0} onClick={()=>onNavigate(`/bookings?edit=${encodeURIComponent(booking._id)}`)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onNavigate(`/bookings?edit=${encodeURIComponent(booking._id)}`);}}}>
+    <section className="admin-ring-grid agent-ring-grid" aria-label="My booking and follow-up activity">
+      <AdminRing label="New bookings today" value={data?Number(data.newBookings||0):null} progress={bookingTotal?Number(data?.newBookings||0)/bookingTotal*100:0} detail="Share of your bookings" tone="blue"/>
+      <AdminRing label="Pending bookings" value={data?Number(data.pendingBookings||0):null} progress={bookingTotal?Number(data?.pendingBookings||0)/bookingTotal*100:0} detail="Awaiting payment or verification" tone="amber"/>
+      <AdminRing label="Customer follow-ups" value={data?Number(data.openTasks||0):null} progress={taskTotal?Number(data?.openTasks||0)/taskTotal*100:0} detail={`${Number(data?.overdueTasks||0)} overdue · open CRM tasks`} tone="mint"/>
+      <AdminRing label="Cancelled bookings" value={data?Number(data.cancelledBookings||0):null} progress={bookingTotal?Number(data?.cancelledBookings||0)/bookingTotal*100:0} detail="Cancelled tickets · separate from chargebacks" tone="red"/>
+      <AdminRing label="Chargebacks" value={data?Number(data.chargebacks||0):null} progress={bookingTotal?Number(data?.chargebacks||0)/bookingTotal*100:0} detail={`${Number(data?.openChargebacks||0)} open · Stripe disputes only`} tone="rose"/>
+    </section>
+    <section className="panel ai-panel"><div className="ai-panel-top"><div className="ai-symbol"><Sparkles size={19}/></div><span className="ai-pill">AI COPILOT</span></div><h3>Your next best actions</h3><p>Small, timely actions can make a big difference to conversion.</p><div className="recommendation"><div className="rec-number">01</div><div><b>Reconnect with warm leads</b><span>Review quote-stage leads and ask what would help them decide.</span></div></div><div className="recommendation"><div className="rec-number">02</div><div><b>Keep trip details current</b><span>Confirm traveler counts, dates, and supplier availability.</span></div></div><button className="ai-cta" onClick={()=>onNavigate("/assistant")}>Open AI Sales Copilot <ArrowUpRight size={15}/></button></section>
+      <section className="panel recent-bookings-panel"><div className="panel-heading"><div><h3>Flight bookings</h3><p><span className="booking-count-circle"><AnimatedNumber value={data ? data.recentBookings?.length ?? 0 : null}/></span> saved bookings · Select a card to view or edit all details.</p></div><button className="text-button" onClick={()=>onNavigate("/bookings")}>Manage bookings <ArrowUpRight size={14}/></button></div>{data?.recentBookings?.length ? <div className="overview-booking-grid">{data.recentBookings.map((booking:AnyRecord)=><article className="overview-booking-card" key={booking._id} role="button" tabIndex={0} onClick={()=>onNavigate(`/bookings?edit=${encodeURIComponent(booking._id)}`)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onNavigate(`/bookings?edit=${encodeURIComponent(booking._id)}`);}}}>
         <div className="overview-booking-top"><div><b>{booking.bookingReference}</b><small>Saved {dateTime(booking.createdAt)}</small></div><Status value={booking.status}/></div>
         <div className="overview-booking-route"><span>{booking.origin}</span><Plane size={15}/><span>{booking.destination}</span></div>
         <div className="overview-booking-info"><div><small>Passenger</small><b>{booking.customerName}</b></div><div><small>Flight</small><b>{booking.airline} {booking.flightNumber || ""}</b></div><div><small>Departure</small><b>{dateTime(booking.departureAt)}</b></div><div><small>Payment</small><b>{booking.paymentMethod || "Not selected"} · {booking.paymentStatus || "Unpaid"}</b></div></div>
         <span className="overview-booking-open">Click to edit booking details</span>
       </article>)}</div> : data && <div className="empty booking-empty">No flight bookings yet. Create your first booking to see it here.<button className="secondary-button" onClick={()=>onNavigate("/bookings?new=1")}><Plus size={14}/> New flight booking</button></div>}</section>
-    </div>
     <div className="footer-note">TravelCRM AI <span>•</span> A more thoughtful way to manage every journey.</div>
   </div>;
 }
-function Stat({icon:Icon,label,value,note,tone,format="number"}:{icon:any;label:string;value:number|null;note:React.ReactNode;tone:string;format?:"number"|"currency"}) { return <div className="stat-card"><div className={`stat-icon ${tone}`}><Icon size={19}/></div><span className="stat-label">{label}</span><b className="stat-value"><AnimatedNumber value={value} format={format}/></b><small>{note}</small></div>; }
 function AnimatedNumber({value,format="number"}:{value:number|null;format?:"number"|"currency"}) {
   const [displayValue,setDisplayValue]=useState(0);
   useEffect(()=>{
@@ -678,7 +764,7 @@ const adminLabel = (key:string) => key.replace(/([A-Z])/g," $1").replace(/^./,le
 
 function AdminWorkspace() {
   const [kind,setKind] = useState("bookings");
-  const [agentId,setAgentId] = useState("");
+  const [agentId,setAgentId] = useState(()=>new URLSearchParams(window.location.search).get("agentId")||"");
   const [search,setSearch] = useState("");
   const [page,setPage] = useState(1);
   const [data,setData] = useState<AnyRecord|null>(null);
@@ -711,13 +797,13 @@ function AdminWorkspace() {
         <label>Agent<select value={agentId} onChange={event=>changeAgent(event.target.value)}><option value="">All agents</option>{agents.map(agent=><option key={agent._id} value={agent._id}>{agent.name} · {agent.email}</option>)}</select></label>
         <label>Search<input value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder={`Search ${kind}...`}/></label>
       </div></div>
-      {kind==="bookings" && <div className="admin-agent-list"><b>Agents</b>{agents.map(agent=><span key={agent._id}>{agent.name} <small>{agent.email}</small></span>)}</div>}
+      {kind==="bookings" && <div className="admin-agent-list"><b>Agents</b>{agents.map(agent=><span key={agent._id}><strong>{agent.name}</strong> <small>{agent.email}</small></span>)}</div>}
       {loading ? <div className="empty admin-empty">Loading CRM records...</div> : records.length ? <div className="admin-record-list">{records.map(record=>{
         const title=kind==="bookings" ? record.bookingReference : record.title || record.name || record.customerName || [record.firstName,record.lastName].filter(Boolean).join(" ") || record._id;
         const subtitle=kind==="bookings" ? `${record.origin || "—"} → ${record.destination || "—"} · ${record.airline || ""} ${record.flightNumber || ""}` : record.destination || record.email || record.status || "";
         const details=Object.entries(record).filter(([key])=>!["__v","ownerId","ownerName"].includes(key));
         return <article className="admin-record-card" key={record._id}>
-          <div className="admin-record-summary"><div><b>{title}</b><span>{subtitle}</span><small>Agent: {record.ownerName} · Created {dateTime(record.createdAt)}</small></div>{kind==="bookings"&&<Status value={record.status || "Pending Verification"}/>}</div>
+          <div className="admin-record-summary"><div><b>{title}</b><span>{subtitle}</span><small>Agent: <strong>{record.ownerName}</strong> · Created {dateTime(record.createdAt)}</small></div>{kind==="bookings"&&<Status value={record.status || "Pending Verification"}/>}</div>
           {kind==="bookings"&&<div className="admin-booking-highlights"><span><small>Passenger</small><b>{record.customerName || "—"}</b></span><span><small>Departure</small><b>{dateTime(record.departureAt)}</b></span><span><small>Payment</small><b>{record.paymentMethod || "Not selected"} · {record.paymentStatus || "Unpaid"}</b></span><span><small>Fare</small><b>{new Intl.NumberFormat("en-IN",{style:"currency",currency:record.currency || "INR",maximumFractionDigits:0}).format(Number(record.baseFare||0)+Number(record.airlineFees||0)+Number(record.markup||0))}</b></span></div>}
           <details className="admin-record-details"><summary>View all record details</summary><dl>{details.map(([key,value])=><div key={key}><dt>{adminLabel(key)}</dt><dd>{key==="createdAt"||key==="updatedAt"||key==="departureAt"||key==="arrivalAt"||key==="expiresAt"?dateTime(String(value)):adminValue(value)}</dd></div>)}</dl></details>
         </article>;
@@ -742,6 +828,10 @@ function ResourcePage({kind,title,subtitle}:{kind:string;title:string;subtitle:s
   const [items,setItems]=useState<AnyRecord[]>([]); const [search,setSearch]=useState(""); const [modal,setModal]=useState(false); const [busy,setBusy]=useState(false); const [error,setError]=useState(""); const [form,setForm]=useState<AnyRecord>({});
   const location=useLocation(); const navigate=useNavigate();
   const cfg=config[kind];
+  const leadStages=["New","Contacted","Qualified","Itinerary Sent","Quote Sent","Negotiation","Booked","Lost"];
+  const leadCounts=kind==="leads"?items.reduce<Record<string,number>>((counts,item)=>{counts[item.status]=(counts[item.status]||0)+1;return counts;},{}):{};
+  const leadTotal=items.length;
+  const leadMax=Math.max(1,...Object.values(leadCounts));
   useEffect(()=>{if(kind==="bookings"&&new URLSearchParams(location.search).get("new")==="1"){setForm({});setModal(true);navigate("/bookings",{replace:true});}},[kind,location.search,navigate]);
   function updateFormField(key:string,type:string|undefined,value:string){const uppercase=kind==="bookings"&&["bookingReference","flightNumber","origin","destination"].includes(key);setForm(current=>({...current,[key]:type==="number"?Number(value):uppercase?value.toUpperCase():value}));}
   async function load(query=search){try{setItems(await api(`/${kind}?search=${encodeURIComponent(query)}`));setError("");}catch(e:any){setError(e.message);}}
@@ -751,7 +841,9 @@ function ResourcePage({kind,title,subtitle}:{kind:string;title:string;subtitle:s
   async function remove(item:AnyRecord){if(!confirm("Delete this record?"))return;try{await api(`/${kind}/${item._id}`,{method:"DELETE"});await load();}catch(e:any){setError(e.message);}}
   async function scoreLead(item:AnyRecord){try{const result=await api<AnyRecord>("/ai/lead-insights",{method:"POST",body:JSON.stringify(item)});await api(`/leads/${item._id}`,{method:"PATCH",body:JSON.stringify({score:result.score,priority:result.priority})});alert(`AI lead score: ${result.score}/100\nPriority: ${result.priority}\n\n${result.nextAction}\n\nReasons: ${result.reasons.join(", ")}`);await load();}catch(e:any){setError(e.message);}}
   return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow dark-eyebrow"><span className="live-dot"/>{kind.toUpperCase()} MANAGEMENT</div><h1>{title}</h1><p className="page-subtitle">{subtitle}</p></div><button className="primary-button" onClick={()=>{setForm({});setModal(true);}}><Plus size={17}/> Add {kind==="leads"?"lead":kind==="customers"?"customer":kind==="trips"?"trip":kind==="quotes"?"quote":kind==="bookings"?"booking":kind==="passengers"?"passenger":kind==="tasks"?"task":"supplier"}</button></div>
-  {error&&<div className="error-box">{error}</div>}<div className="panel resource-panel"><div className="resource-toolbar"><div className="search-box"><Search size={17}/><input placeholder={`Search ${kind}...`} value={search} onChange={e=>setSearch(e.target.value)}/></div><span className="result-count">{items.length} records</span></div><div className="table-wrap"><table><thead><tr>{cfg.columns.map(c=><th key={c.key}>{c.label}</th>)}<th>Actions</th></tr></thead><tbody>{items.map(item=><tr key={item._id}>{cfg.columns.map(c=><td key={c.key}>{c.key==="status"?<select className="inline-select" value={item[c.key]||""} onChange={e=>updateStatus(item,c.key,e.target.value)}>{(cfg.fields.find(f=>f.key===c.key)?.options||[item[c.key]]).map((o:string)=><option key={o}>{o}</option>)}</select>:c.key==="priority"?<span className={`priority priority-${String(item[c.key]||"medium").toLowerCase()}`}>{item[c.key]}</span>:c.key==="score"?<button className="score-button" onClick={()=>scoreLead(item)} title="Calculate lead insights">{item.score||"Score"} <Sparkles size={13}/></button>:c.key==="amount"?money(item[c.key]):c.key==="departureAt"||c.key==="arrivalAt"?dateTime(item[c.key]):c.key.toLowerCase().includes("date")||c.key==="validUntil"?date(item[c.key]):item[c.key]||"—"}</td>)}<td>{kind==="bookings"&&item.paymentStatus!=="Paid"&&<button className="secondary-button" onClick={async()=>{try{const r=await api<AnyRecord>("/payments/checkout-session",{method:"POST",body:JSON.stringify({bookingId:item._id})});if(r.checkoutUrl)window.location.assign(r.checkoutUrl);}catch(e:any){setError(e.message);}}}><CreditCard size={14}/> Checkout</button>} <button className="delete-button" onClick={()=>remove(item)}>Delete</button></td></tr>)}{!items.length&&<tr><td colSpan={cfg.columns.length+1} className="empty">No records found. Add one to get started.</td></tr>}</tbody></table></div></div>
+  {error&&<div className="error-box">{error}</div>}
+  {kind==="leads"&&<section className="panel pipeline-panel"><div className="panel-heading"><div><h3>Lead pipeline</h3><p>See where every opportunity stands.</p></div><span className="result-count">{leadTotal} leads</span></div><div className="pipeline-bars">{leadStages.map(status=>{const count=leadCounts[status]||0;const share=leadTotal?count/leadTotal*100:0;return <div className="pipeline-row" key={status}><span>{status}</span><div className="bar-track"><div className={`bar-fill ${status==="Booked"?"bar-green":status==="Lost"?"bar-gray":""}`} style={{width:`${Math.max(count?7:0,count/leadMax*100)}%`}}/></div><b className="pipeline-count" style={{"--share":`${share}%`} as React.CSSProperties} aria-label={`${count} ${status} leads, ${Math.round(share)}% of pipeline`}>{count}</b></div>})}</div><div className="pipeline-footer"><TrendingUp size={16}/><span>Keep momentum: follow up on every quote within 48 hours.</span></div></section>}
+  <div className="panel resource-panel"><div className="resource-toolbar"><div className="search-box"><Search size={17}/><input placeholder={`Search ${kind}...`} value={search} onChange={e=>setSearch(e.target.value)}/></div><span className="result-count">{items.length} records</span></div><div className="table-wrap"><table><thead><tr>{cfg.columns.map(c=><th key={c.key}>{c.label}</th>)}<th>Actions</th></tr></thead><tbody>{items.map(item=><tr key={item._id}>{cfg.columns.map(c=><td key={c.key}>{c.key==="status"?<select className="inline-select" value={item[c.key]||""} onChange={e=>updateStatus(item,c.key,e.target.value)}>{(cfg.fields.find(f=>f.key===c.key)?.options||[item[c.key]]).map((o:string)=><option key={o}>{o}</option>)}</select>:c.key==="priority"?<span className={`priority priority-${String(item[c.key]||"medium").toLowerCase()}`}>{item[c.key]}</span>:c.key==="score"?<button className="score-button" onClick={()=>scoreLead(item)} title="Calculate lead insights">{item.score||"Score"} <Sparkles size={13}/></button>:c.key==="amount"?money(item[c.key]):c.key==="departureAt"||c.key==="arrivalAt"?dateTime(item[c.key]):c.key.toLowerCase().includes("date")||c.key==="validUntil"?date(item[c.key]):item[c.key]||"—"}</td>)}<td>{kind==="bookings"&&item.paymentStatus!=="Paid"&&<button className="secondary-button" onClick={async()=>{try{const r=await api<AnyRecord>("/payments/checkout-session",{method:"POST",body:JSON.stringify({bookingId:item._id})});if(r.checkoutUrl)window.location.assign(r.checkoutUrl);}catch(e:any){setError(e.message);}}}><CreditCard size={14}/> Checkout</button>} <button className="delete-button" onClick={()=>remove(item)}>Delete</button></td></tr>)}{!items.length&&<tr><td colSpan={cfg.columns.length+1} className="empty">No records found. Add one to get started.</td></tr>}</tbody></table></div></div>
   {modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><form className="modal-card" onSubmit={save} onClick={e=>e.stopPropagation()}><div className="modal-heading"><div><h2>Add {kind==="bookings"?"flight booking":kind.slice(0,-1)||kind}</h2><p>{kind==="bookings"?"Required fields are marked *. The PNR must be unique within your agency.":"Required fields are marked *."}</p></div><button type="button" className="icon-button" onClick={()=>setModal(false)}><X size={19}/></button></div><div className="form-grid">{cfg.fields.map(field=>{const required=requiredFields[kind]?.includes(field.key)??false;return <label className={field.type==="textarea"?"wide-field":""} key={field.key}>{field.label}{required?" *":""}{field.type==="select"?<select required={required} value={form[field.key]||field.options?.[0]||""} onChange={e=>updateFormField(field.key,field.type,e.target.value)}>{field.options?.map(o=><option key={o}>{o}</option>)}</select>:field.type==="textarea"?<textarea rows={3} value={form[field.key]||""} onChange={e=>updateFormField(field.key,field.type,e.target.value)}/>:<input required={required} type={field.type||"text"} min={field.type==="number"?(field.key==="passengers"?1:0):undefined} max={field.key==="passengers"?9:undefined} maxLength={field.key==="bookingReference"?20:field.key==="origin"||field.key==="destination"?3:undefined} minLength={field.key==="bookingReference"?4:field.key==="origin"||field.key==="destination"?3:undefined} pattern={field.key==="bookingReference"?"[A-Za-z0-9-]+":field.key==="origin"||field.key==="destination"?"[A-Za-z]{3}":undefined} placeholder={field.key==="bookingReference"?"e.g. ABC123":field.key==="origin"||field.key==="destination"?"3-letter IATA code":undefined} value={form[field.key]||""} onChange={e=>updateFormField(field.key,field.type,e.target.value)}/>}</label>})}</div>{error&&<div className="error-box" role="alert">{error}</div>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={()=>setModal(false)}>Cancel</button><button className="primary-button" disabled={busy}>{busy?"Saving...":"Save record"}</button></div></form></div>}</div>;
 }
 
@@ -765,8 +857,62 @@ function FlightSearch(){
 */
 
 function Assistant(){
+  const [copilotMode,setCopilotMode]=useState<"crm"|"travel">("crm");
+  const [copilotQuestion,setCopilotQuestion]=useState("Summarize my CRM and tell me what needs attention.");
+  const [researchDestination,setResearchDestination]=useState("Hawaii");
+  const [copilotResult,setCopilotResult]=useState<AnyRecord|null>(null);
+  const [copilotLoading,setCopilotLoading]=useState(false);
+  const [copilotError,setCopilotError]=useState("");
   const [destination,setDestination]=useState("Bali");const [budget,setBudget]=useState("180000");const [travelers,setTravelers]=useState("2");const [departureDate,setDepartureDate]=useState("");const [status,setStatus]=useState("Quote Sent");const [notes,setNotes]=useState("Customer asked for a quote today");const [result,setResult]=useState<AnyRecord|null>(null);const [loading,setLoading]=useState(false);const [error,setError]=useState("");
-  async function analyze(e:React.FormEvent){e.preventDefault();setLoading(true);setError("");try{setResult(await api("/ai/lead-insights",{method:"POST",body:JSON.stringify({destination,budget:Number(budget),travelers:Number(travelers),departureDate,status,notes})}));}catch(e:any){setError(e.message);}finally{setLoading(false);}}
-  return <div className="page-content"><div className="welcome-row"><div><div className="eyebrow dark-eyebrow"><Sparkles size={14}/> TRAVEL INTELLIGENCE</div><h1>AI Sales Copilot</h1><p className="page-subtitle">Gemini-powered travel sales guidance based on the inquiry details you provide.</p></div></div><div className="assistant-layout"><section className="panel assistant-form-panel"><div className="assistant-title"><div className="ai-symbol large"><Sparkles size={22}/></div><div><h3>Lead insight generator</h3><p>Enter a travel inquiry to score it and suggest a follow-up with Google Gemini.</p></div></div><form onSubmit={analyze} className="form-grid"><label>Destination<input value={destination} onChange={e=>setDestination(e.target.value)}/></label><label>Budget (INR)<input type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)}/></label><label>Travelers<input type="number" min="1" value={travelers} onChange={e=>setTravelers(e.target.value)}/></label><label>Departure date<input type="date" value={departureDate} onChange={e=>setDepartureDate(e.target.value)}/></label><label className="wide-field">Current pipeline status<select value={status} onChange={e=>setStatus(e.target.value)}>{["New","Contacted","Qualified","Itinerary Sent","Quote Sent","Negotiation","Booked","Lost"].map(s=><option key={s}>{s}</option>)}</select></label><label className="wide-field">Conversation notes<textarea rows={4} value={notes} onChange={e=>setNotes(e.target.value)}/></label><div className="wide-field"><button className="primary-button" disabled={loading}><Sparkles size={16}/>{loading?"Analyzing...":"Generate lead insights"}</button></div></form>{error&&<div className="error-box" role="alert">{error}</div>}</section><section className="panel insight-result"><div className="result-kicker"><span className="ai-dot"/> GEMINI INSIGHT REPORT</div>{result?<><div className="score-ring" style={{"--score":`${result.score}%`} as React.CSSProperties}><div><b>{result.score}</b><small>/100</small></div></div><div className={`priority priority-${String(result.priority).toLowerCase()}`}>{result.priority} priority</div><h3>Recommended next action</h3><p>{result.nextAction}</p><h4>Signals detected</h4>{result.reasons.map((r:string)=><div className="signal" key={r}><span>✓</span>{r}</div>)}<small className="disclaimer">{result.disclaimer}</small></>:<div className="result-empty"><div className="empty-spark"><Sparkles size={25}/></div><h3>Your insight will appear here</h3><p>Run the analysis to see a lead score, the signals behind it, and a suggested next action.</p></div>}</section></div></div>;
+  async function askCopilot(e:React.FormEvent){
+    e.preventDefault();setCopilotLoading(true);setCopilotError("");setCopilotResult(null);
+    try{setCopilotResult(await api<AnyRecord>("/ai/copilot",{method:"POST",body:JSON.stringify({mode:copilotMode,question:copilotQuestion,destination:researchDestination})}));}
+    catch(e){setCopilotError(e instanceof Error?e.message:"Copilot request failed.");}
+    finally{setCopilotLoading(false);}
+  }
+  async function analyze(e:React.FormEvent){
+    e.preventDefault();setLoading(true);setError("");
+    try{setResult(await api("/ai/lead-insights",{method:"POST",body:JSON.stringify({destination,budget:Number(budget),travelers:Number(travelers),departureDate,status,notes})}));}
+    catch(e:any){setError(e.message);}
+    finally{setLoading(false);}
+  }
+  return <div className="page-content">
+    <div className="welcome-row"><div><div className="eyebrow dark-eyebrow"><Sparkles size={14}/> TRAVEL INTELLIGENCE</div><h1>TravelCRM Copilot</h1><p className="page-subtitle">Ask for a CRM report or concise, Google-grounded travel research.</p></div></div>
+    <section className="panel copilot-chat-panel">
+      <div className="assistant-title"><div className="ai-symbol large"><Sparkles size={22}/></div><div><h3>Ask Copilot</h3><p>CRM mode uses your aggregate CRM data. Travel mode searches current public sources and returns key takeaways with citations.</p></div></div>
+      <div className="copilot-mode-switch" aria-label="Copilot request type">
+        <button type="button" className={copilotMode==="crm"?"selected":""} aria-pressed={copilotMode==="crm"} onClick={()=>{setCopilotMode("crm");setCopilotQuestion("Summarize my CRM and tell me what needs attention.");}}>CRM report &amp; help</button>
+        <button type="button" className={copilotMode==="travel"?"selected":""} aria-pressed={copilotMode==="travel"} onClick={()=>{setCopilotMode("travel");setCopilotQuestion("Suggest key attractions, a good time to visit, and practical tips for a 5-day trip.");}}>Destination research</button>
+      </div>
+      <form className="copilot-request-form" onSubmit={askCopilot}>
+        {copilotMode==="travel"&&<label>Destination<input required minLength={2} maxLength={120} value={researchDestination} onChange={e=>setResearchDestination(e.target.value)}/></label>}
+        <label>{copilotMode==="travel"?"What should we research?":"What would you like to know about your CRM?"}<textarea required minLength={2} maxLength={700} rows={3} value={copilotQuestion} onChange={e=>setCopilotQuestion(e.target.value)} placeholder={copilotMode==="travel"?"Suggest the main attractions, best season, and practical tips for a family trip.":"Summarize my bookings, follow-ups, and the next actions I should take."}/></label>
+        <div className="copilot-submit-row"><small>{copilotMode==="travel"?"Prioritizes official tourism boards, government advisories, national parks, and UNESCO; verify details at the cited sources.":"Read-only report from aggregate CRM counts. Copilot does not edit records or contact customers."}</small><button className="primary-button" disabled={copilotLoading}><Sparkles size={15}/>{copilotLoading?"Researching…":"Ask Copilot"}</button></div>
+      </form>
+      {copilotError&&<div className="error-box" role="alert">{copilotError}</div>}
+      {copilotResult&&<div className="copilot-answer" aria-live="polite">
+        <div className="copilot-answer-heading"><b>{copilotMode==="travel"?"Travel research":"CRM report"}</b>{copilotResult.scope&&<span>Scope: {copilotResult.scope}</span>}</div>
+        <p>{copilotResult.answer}</p>
+        {copilotResult.sources?.length>0&&<div className="google-flight-sources"><b>Sources</b>{copilotResult.sources.map((source:AnyRecord)=><a key={source.uri} href={source.uri} target="_blank" rel="noreferrer">{source.title||source.uri}<ArrowUpRight size={13}/></a>)}</div>}
+        <small>{copilotResult.disclaimer}</small>
+      </div>}
+    </section>
+    <div className="assistant-layout">
+      <section className="panel assistant-form-panel">
+        <div className="assistant-title"><div className="ai-symbol large"><Sparkles size={22}/></div><div><h3>Lead insight generator</h3><p>Score a travel inquiry and get a practical next action from Google Gemini.</p></div></div>
+        <form onSubmit={analyze} className="form-grid">
+          <label>Destination<input value={destination} onChange={e=>setDestination(e.target.value)}/></label><label>Budget (INR)<input type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)}/></label>
+          <label>Travelers<input type="number" min="1" value={travelers} onChange={e=>setTravelers(e.target.value)}/></label><label>Departure date<input type="date" value={departureDate} onChange={e=>setDepartureDate(e.target.value)}/></label>
+          <label className="wide-field">Current pipeline status<select value={status} onChange={e=>setStatus(e.target.value)}>{["New","Contacted","Qualified","Itinerary Sent","Quote Sent","Negotiation","Booked","Lost"].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label className="wide-field">Conversation notes<textarea rows={4} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
+          <div className="wide-field"><button className="primary-button" disabled={loading}><Sparkles size={16}/>{loading?"Analyzing...":"Generate lead insights"}</button></div>
+        </form>
+        {error&&<div className="error-box" role="alert">{error}</div>}
+      </section>
+      <section className="panel insight-result"><div className="result-kicker"><span className="ai-dot"/> GEMINI INSIGHT REPORT</div>
+        {result?<><div className="score-ring" style={{"--score":`${result.score}%`} as React.CSSProperties}><div><b>{result.score}</b><small>/100</small></div></div><div className={`priority priority-${String(result.priority).toLowerCase()}`}>{result.priority} priority</div><h3>Recommended next action</h3><p>{result.nextAction}</p><h4>Signals detected</h4>{result.reasons.map((r:string)=><div className="signal" key={r}><span>✓</span>{r}</div>)}<small className="disclaimer">{result.disclaimer}</small></>:<div className="result-empty"><div className="empty-spark"><Sparkles size={25}/></div><h3>Your insight will appear here</h3><p>Run the analysis to see a lead score, the signals behind it, and a suggested next action.</p></div>}
+      </section>
+    </div>
+  </div>;
 }
 export default App;
